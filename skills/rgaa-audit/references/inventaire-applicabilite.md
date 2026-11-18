@@ -11,15 +11,28 @@ Par ordre de préférence :
 1. **Navigateur piloté** (Claude in Chrome en priorité) : évaluer le
    contenu de [../scripts/inventaire.js](../scripts/inventaire.js) avec la
    capacité « Évaluer du JavaScript ». Le fichier est une expression
-   autonome qui renvoie un objet JSON.
-2. **Script runtime** : `node scripts/rgaa-runtime.mjs <url>` évalue
-   l'inventaire dans la page et l'écrit dans `runtime.json` (clé
-   `inventory`). Voir [runtime-browser.md](runtime-browser.md). Il ne porte
-   pas la session de l'utilisateur.
+   autonome qui renvoie un objet JSON et le garde dans
+   `window.__rgaaInventaire`. Fichier entier en un appel ; en cas d'échec,
+   suivre « Charger un script dans l'onglet » de
+   [runtime-browser.md](runtime-browser.md) (découpage, relecture par clé).
+2. **Script runtime** : `node scripts/rgaa-runtime.mjs <url> --steps inventory`
+   évalue l'inventaire dans la page et l'écrit dans `runtime.json` (clé
+   `inventory`) en une dizaine de secondes. Il ne porte pas la session de
+   l'utilisateur : page publique seulement.
 3. **Sans navigateur** : appliquer la même liste de contrôle à la main sur le
    HTML rendu (récupéré par une requête HTTP) et sur le code source. Chaque
    clé ci-dessous correspond à une recherche simple (`<img` sans `alt`,
    `target="_blank"`, `<table`, `lang=`, etc.).
+
+Si l'inventaire complet échoue, passer à la voie suivante : chaque clé du
+tableau ci-dessous reste une requête courte dans la page
+(`document.querySelectorAll('[lang]')`, `'input:not([autocomplete])'`,
+`'a[href$=".pdf"]'`…). Un échec de l'inventaire ne laisse jamais les
+critères `statique` en `NT` `non exécuté`.
+
+Un `NA` « compte = 0 » vient d'une mesure (inventaire ou requête), jamais
+d'une supposition. Il doit rester cohérent avec le reste du rapport : un
+lecteur vidéo cité pour 13.8 rend les critères 4.x applicables.
 
 Le HTML rendu ou le code source suffit pour tous les critères de méthode
 `statique`. **Un critère `statique` ne reçoit jamais `NT` avec la raison

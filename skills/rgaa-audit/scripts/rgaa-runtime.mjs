@@ -8,9 +8,15 @@
 // Usage :
 //   node scripts/rgaa-runtime.mjs <url> [--out <dossier>] [--compare <url2,url3>]
 //        [--chrome <chemin>] [--no-axe] [--max-tabs 150]
+//        [--steps inventory,contrast,...] [--step-timeout 90]
 //
-// Sortie : <dossier>/runtime.json + captures. Correspondance mesure → critère :
-// references/runtime-browser.md, section « Script runtime sans dépendance ».
+// Sortie : <dossier>/runtime.json + captures. Le JSON est réécrit après
+// chaque étape : une étape bloquée ou un arrêt (Ctrl+C, kill) ne perd pas
+// les étapes déjà faites. Chaque étape a un délai maximal (`--step-timeout`,
+// en secondes) ; au-delà, elle passe dans `errors` et la suite continue.
+// Progression sur stderr : `[rgaa] <étape>`.
+// Correspondance mesure → critère : references/runtime-browser.md, section
+// « Script runtime sans dépendance ».
 
 import { spawn } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
@@ -29,15 +35,20 @@ const opt = (name, def) => {
   return i >= 0 ? argv[i + 1] : def;
 };
 const flag = (name) => argv.includes(`--${name}`);
-const VALUED = ['--out', '--compare', '--chrome', '--max-tabs'];
+const VALUED = ['--out', '--compare', '--chrome', '--max-tabs', '--steps', '--step-timeout'];
 const url = argv.find((a, i) => !a.startsWith('--') && !VALUED.includes(argv[i - 1]));
 if (!url) {
-  console.error('Usage : node rgaa-runtime.mjs <url> [--out dir] [--compare url2,url3] [--chrome path] [--no-axe] [--max-tabs 150]');
+  console.error('Usage : node rgaa-runtime.mjs <url> [--out dir] [--compare url2,url3] [--chrome path] [--no-axe] [--max-tabs 150] [--steps a,b] [--step-timeout 90]');
   process.exit(2);
 }
 const OUT = opt('out', join(process.cwd(), 'rgaa-runtime'));
 const COMPARE = (opt('compare', '') || '').split(',').filter(Boolean);
 const MAX_TABS = +opt('max-tabs', 150);
+const STEP_TIMEOUT = 1000 * +opt('step-timeout', 90);
+// Sous-ensemble d'étapes (ex. `--steps inventory` pour le seul inventaire,
+// en une dizaine de secondes). Sans option : toutes les étapes.
+const STEPS = (opt('steps', '') || '').split(',').filter(Boolean);
+const wanted = (name) => !STEPS.length || STEPS.includes(name);
 
 // ---------- navigateur ----------
 function findChrome() {
@@ -97,10 +108,14 @@ class CDP {
     await new Promise((res, rej) => { ws.addEventListener('open', res, { once: true }); ws.addEventListener('error', rej, { once: true }); });
     return new CDP(ws);
   }
-  send(method, params = {}, sessionId) {
+  // Toute commande a un délai : un navigateur figé ne bloque plus le script.
+  send(method, params = {}, sessionId, timeout = 30000) {
     const id = ++this.id;
     this.ws.send(JSON.stringify({ id, method, params, sessionId }));
-    return new Promise((resolve, reject) => this.pending.set(id, { resolve, reject }));
+    return new Promise((resolve, reject) => {
+      const t = setTimeout(() => { this.pending.delete(id); reject(new Error(`${method} sans réponse après ${timeout / 1000} s`)); }, timeout);
+      this.pending.set(id, { resolve: (v) => { clearTimeout(t); resolve(v); }, reject: (e) => { clearTimeout(t); reject(e); } });
+    });
   }
   on(fn) { this.handlers.push(fn); }
   waitFor(method, sessionId, timeout = 20000) {
@@ -117,7 +132,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function newPage(cdp) {
   const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
   const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
-  const s = (m, p) => cdp.send(m, p, sessionId);
+  const s = (m, p, timeout) => cdp.send(m, p, sessionId, timeout);
   await s('Page.enable'); await s('Runtime.enable'); await s('DOM.enable'); await s('Log.enable');
   const page = {
     sessionId, targetId, send: s, console: [],
@@ -128,7 +143,7 @@ async function newPage(cdp) {
       await loaded; await sleep(1500);
     },
     async eval(expr) {
-      const r = await s('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true, userGesture: true });
+      const r = await s('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true, userGesture: true }, STEP_TIMEOUT);
       if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
       return r.result.value;
     },
@@ -151,7 +166,7 @@ async function newPage(cdp) {
         p.clip = { x: 0, y: 0, width: c.width, height: Math.min(c.height, 12000), scale: 1 };
         p.captureBeyondViewport = true;
       }
-      const { data } = await s('Page.captureScreenshot', p);
+      const { data } = await s('Page.captureScreenshot', p, 45000);
       const file = join(OUT, `${name}.png`);
       await writeFile(file, Buffer.from(data, 'base64'));
       return file;
@@ -231,17 +246,22 @@ const CONTRAST = `(() => {
   const lum = ([r, g, b]) => { const c = [r, g, b].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
   const blend = (fg, bg) => { const a = fg[3] ?? 1; return [0, 1, 2].map((i) => fg[i] * a + bg[i] * (1 - a)); };
   const bgOf = (el) => {
-    const layers = [];
+    const layers = []; let at = null;
     for (let e = el; e; e = e.parentElement) {
       const s = getComputedStyle(e);
       if (s.backgroundImage !== 'none') return { image: true };
       const c = parse(s.backgroundColor);
-      if ((c[3] ?? 1) > 0) { layers.push(c); if ((c[3] ?? 1) >= 1) break; }
+      if ((c[3] ?? 1) > 0) { layers.push(c); if ((c[3] ?? 1) >= 1) { at = e; break; } }
     }
     let bg = [255, 255, 255];
     for (let i = layers.length - 1; i >= 0; i--) bg = blend(layers[i], bg);
-    return { rgb: bg };
+    return { rgb: bg, at };
   };
+  // Texte sur une image en élément (<img> absolue, vidéo, canvas) : ratio non calculable
+  const media = [...document.querySelectorAll('img, video, canvas, picture, svg image')]
+    .map((m) => ({ m, r: m.getBoundingClientRect() }))
+    .filter(({ m, r }) => r.width * r.height > 4000 && getComputedStyle(m).visibility !== 'hidden');
+  const overMedia = (el, r, at) => { const cx = r.left + r.width / 2, cy = r.top + r.height / 2; return media.some(({ m, r: mr }) => !el.contains(m) && !m.contains(el) && (!at || at.contains(m)) && cx >= mr.left && cx <= mr.right && cy >= mr.top && cy <= mr.bottom); };
   const fails = []; const onImage = []; let checked = 0;
   document.querySelectorAll('body *').forEach((el) => {
     if (![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) return;
@@ -254,7 +274,7 @@ const CONTRAST = `(() => {
     checked++;
     const bg = bgOf(el);
     const text = el.innerText.trim().replace(/\\s+/g, ' ').slice(0, 40);
-    if (bg.image) { onImage.push(text); return; }
+    if (bg.image || overMedia(el, r, bg.at)) { onImage.push(text); return; }
     const fg = blend(parse(s.color), bg.rgb);
     const a = lum(fg) + 0.05, b = lum(bg.rgb) + 0.05;
     const ratio = Math.max(a, b) / Math.min(a, b);
@@ -341,6 +361,25 @@ const NAV_SIG = `(() => ({
   formLabels: [...document.querySelectorAll('input:not([type=hidden]), select, textarea')].map((f) => ({ type: f.type, name: f.name, label: (f.labels?.[0]?.innerText || f.getAttribute('aria-label') || '').trim().slice(0, 40) })),
 }))()`;
 
+// Bandeau de consentement : profil temporaire, le refus n'engage personne.
+// Fermé après l'inventaire et le contraste (qui le mesurent), avant les
+// captures, le clavier et les viewports qu'il fausserait.
+const CONSENT = `(async () => {
+  const vis = (e) => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden'; };
+  const banners = [...document.querySelectorAll('#CybotCookiebotDialog, #onetrust-banner-sdk, #onetrust-consent-sdk, #didomi-host, #didomi-notice, #axeptio_overlay, #tarteaucitronRoot, #cookiefirst-root, .cc-window, #cmpbox, [id*="cookie" i][role="dialog"], [class*="cookie" i][role="dialog"], [aria-label*="cookie" i], [id*="consent" i], [class*="consent-banner" i], [class*="cookie-banner" i]')].filter(vis);
+  if (!banners.length) return { found: false };
+  const b0 = banners[0];
+  const out = { found: true, banner: b0.tagName.toLowerCase() + (b0.id ? '#' + b0.id : ''), dismissed: false };
+  let btn = [...document.querySelectorAll('#CybotCookiebotDialogBodyButtonDecline, #CybotCookiebotDialogBodyLevelButtonLevelOptinDeclineAll, #onetrust-reject-all-handler, #didomi-notice-disagree-button, .didomi-continue-without-agreeing, #axeptio_btn_dismiss, #tarteaucitronAllDenied2, .tarteaucitronDeny, [data-cookiefirst-action="reject"], .cc-deny, #cmpbntnotxt')].find(vis);
+  const RX = /^(tout refuser|refuser( tout| et fermer)?|continuer sans accepter|je refuse|non merci|reject all|decline( all)?|deny)$/i;
+  if (!btn) btn = banners.flatMap((b) => [...b.querySelectorAll('button, a[href], [role="button"]')]).find((b) => vis(b) && RX.test((b.innerText || b.getAttribute('aria-label') || '').trim()));
+  if (!btn) { out.note = 'aucun bouton Refuser reconnu'; return out; }
+  out.clicked = (btn.innerText || btn.getAttribute('aria-label') || '').trim().slice(0, 40);
+  btn.click(); await new Promise((r) => setTimeout(r, 800));
+  out.dismissed = !banners.some((b) => b.isConnected && vis(b));
+  return out;
+})()`;
+
 // ---------- passes ----------
 async function eventListeners(page) {
   // 12.10, 13.10, 13.11, 13.12 : écouteurs sur window, document, body et widgets
@@ -389,19 +428,48 @@ async function main() {
   await mkdir(OUT, { recursive: true });
   const { proc, profile, wsUrl, bin } = await launch();
   const cdp = await CDP.connect(wsUrl);
-  const result = { url, date: new Date().toISOString(), browser: bin, source: 'rgaa-runtime.mjs (CDP, Chrome headless)', errors: [] };
+  const result = { url, date: new Date().toISOString(), browser: bin, source: 'rgaa-runtime.mjs (CDP, Chrome headless)', steps: STEPS.length ? STEPS : 'toutes', errors: [], done: [] };
+  const save = () => writeFile(join(OUT, 'runtime.json'), JSON.stringify(result, null, 2)).catch(() => {});
+  let page = null;
+  let closing = false;
+  const close = async () => {
+    if (closing) return; closing = true;
+    await save();
+    try { cdp.ws.close(); } catch {}
+    proc.kill();
+    await sleep(300);
+    await rm(profile, { recursive: true, force: true }).catch(() => {});
+  };
+  // Arrêt externe : garder les étapes faites et fermer le navigateur
+  for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { result.errors.push({ step: 'arrêt', message: `${sig} reçu` }); await close(); process.exit(130); });
   const step = async (name, fn) => {
-    try { result[name] = await fn(); } catch (e) { result.errors.push({ step: name, message: String(e.message || e).slice(0, 300) }); }
+    if (!wanted(name)) return;
+    console.error(`[rgaa] ${name}`);
+    let timer;
+    try {
+      result[name] = await Promise.race([fn(), new Promise((_, rej) => { timer = setTimeout(() => rej(new Error(`délai dépassé (${STEP_TIMEOUT / 1000} s)`)), STEP_TIMEOUT); })]);
+      result.done.push(name);
+    } catch (e) {
+      result.errors.push({ step: name, message: String(e.message || e).slice(0, 300) });
+      // Script de page encore en cours : l'interrompre pour libérer la suite
+      if (page) await page.send('Runtime.terminateExecution', {}, 5000).catch(() => {});
+    } finally {
+      clearTimeout(timer);
+      await save();
+    }
   };
   try {
-    const page = await newPage(cdp);
+    page = await newPage(cdp);
     await page.viewport(1280, 800);
     await page.goto(url);
     await page.eval('document.readyState');
 
     await step('title', () => page.eval('document.title'));
-    await step('screenshotDesktop', () => page.shot('desktop', true));
     await step('inventory', async () => page.eval(await readFile(join(HERE, 'inventaire.js'), 'utf8')));
+    await step('contrast', () => page.eval(CONTRAST));
+    await step('uiContrast', () => page.eval(UI_CONTRAST));
+    await step('consent', () => page.eval(CONSENT));
+    await step('screenshotDesktop', () => page.shot('desktop', true));
 
     if (!flag('no-axe')) {
       await step('axe', async () => {
@@ -415,8 +483,6 @@ async function main() {
       });
     }
 
-    await step('contrast', () => page.eval(CONTRAST));
-    await step('uiContrast', () => page.eval(UI_CONTRAST));
     await step('hoverRules', () => page.eval(HOVER_RULES));
     await step('eventListeners', () => eventListeners(page));
 
@@ -471,7 +537,7 @@ async function main() {
       const shot = await page.shot('paysage');
       return { portrait, landscape, textRatio: +(landscape.text / Math.max(1, portrait.text)).toFixed(2), screenshot: shot };
     });
-    await page.viewport(1280, 800);
+    await page.viewport(1280, 800).catch((e) => result.errors.push({ step: 'viewport', message: String(e.message || e) }));
 
     await step('textSpacing', async () => {
       const before = await page.eval(OVERFLOW);
@@ -498,6 +564,7 @@ async function main() {
       const autoMoving = c1.filter((c, i) => c2[i] && c2[i].sig !== c.sig).map((c) => ({ el: c.el, hasPauseControl: c.hasPauseControl }));
       await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
       await page.goto(url);
+      await page.eval(CONSENT).catch(() => {});
       const reduced = await page.eval(ANIMATIONS);
       const r1 = await page.eval(CAROUSEL_SIG); await sleep(6000); const r2 = await page.eval(CAROUSEL_SIG);
       await page.send('Emulation.setEmulatedMedia', { features: [] });
@@ -507,18 +574,16 @@ async function main() {
     if (COMPARE.length) {
       await step('consistency', async () => {
         const sigs = [await page.eval(NAV_SIG)];
-        for (const u of COMPARE) { await page.goto(u); sigs.push(await page.eval(NAV_SIG)); }
+        for (const u of COMPARE) { await page.goto(u); await page.eval(CONSENT).catch(() => {}); sigs.push(await page.eval(NAV_SIG)); }
         return sigs;
       });
     }
 
     result.console = page.console.slice(0, 30);
+  } catch (e) {
+    result.errors.push({ step: 'navigation', message: String(e.message || e).slice(0, 300) });
   } finally {
-    await writeFile(join(OUT, 'runtime.json'), JSON.stringify(result, null, 2));
-    try { cdp.ws.close(); } catch {}
-    proc.kill();
-    await sleep(300);
-    await rm(profile, { recursive: true, force: true }).catch(() => {});
+    await close();
   }
   console.log(join(OUT, 'runtime.json'));
   if (result.errors.length) console.error(`${result.errors.length} étape(s) en erreur : ${result.errors.map((e) => e.step).join(', ')}`);

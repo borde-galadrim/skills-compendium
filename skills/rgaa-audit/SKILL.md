@@ -40,10 +40,31 @@ Référentiel : [references/criteres-rgaa-4.1.2.md](references/criteres-rgaa-4.1
 liste les 106 critères avec leur méthode. C'est la source de vérité de la
 grille du rapport.
 
+**Version de la skill : 2026-11-17.** La reporter telle quelle dans le champ
+`skill_version` du rapport. Si `scripts/rgaa-page.js` ou
+`scripts/decouper.mjs` manque à côté de ce fichier, la copie chargée est
+ancienne : le signaler à l'humain avant de commencer.
+
 **Objectif de couverture :** l'agent évalue lui-même tout ce qui peut l'être.
 Un `NT` n'est acceptable que pour un test réellement hors de portée (lecteur
 d'écran, visionnage complet d'un média, page inaccessible). La section
 « Reste à faire » du rapport ne doit contenir que ces tests-là.
+
+Avec un navigateur piloté, contraste, clavier, focus visible, zoom 200 %,
+reflow 320 px, orientation, espacement du texte, page sans CSS, contenus au
+survol, mouvement et ensemble de pages sont **à la portée de l'agent** :
+ils ne vont jamais dans « Reste à faire ». Repère : une page auditée avec
+Claude in Chrome finit avec une dizaine de `NT` au plus, presque tous
+`humain requis` ou `à confirmer`.
+
+**Aller jusqu'au bout avant de rendre la main.** Le livrable est la grille
+complète des 106 critères. Ne pas s'arrêter pour poser une question (format
+de sortie, résultat ambigu) avant la fin de la Phase 2 bis :
+- un résultat ambigu se creuse (nouvelle mesure, capture, autre angle) ; il
+  ne devient une question qu'après deux ou trois tentatives ;
+- le format de sortie se demande à la fin (Phase 3), jamais avant ;
+- aucune limite de temps n'impose d'écrire le rapport avant d'avoir fait
+  les mesures à portée.
 
 ---
 
@@ -70,16 +91,25 @@ Si le mode n'est pas clair, demander à l'humain avant de continuer.
 - En mode page, choisir 2 ou 3 pages de comparaison parmi les liens du menu
   principal (critères d'ensemble de pages : 8.6, 11.3, 12.2, 12.4, 12.5).
 
+**Audits précédents :** s'il existe des rapports dans `audits/`, les lire
+avant de commencer : correspondances DOM → source déjà trouvées, NC à
+revérifier, limites d'outil déjà rencontrées. Ne pas redécouvrir ce qu'un
+rapport précédent a établi.
+
 **Moyen runtime — détecter, ne pas supposer :**
 1. Sous Claude Code, Claude in Chrome dès qu'il est disponible : il pilote
    le navigateur de l'utilisateur, sessions comprises. Ses outils sont
    souvent chargés à la demande : **chercher dans les outils différés avant
    de conclure qu'aucun outil n'existe.** S'il n'est pas connecté, proposer
-   à l'humain de le connecter.
+   à l'humain de le connecter. Y évaluer `scripts/rgaa-page.js` : il fait
+   toutes les mesures runtime dans l'onglet de l'utilisateur, y compris
+   derrière une authentification.
 2. Script runtime sans dépendance `scripts/rgaa-runtime.mjs`, si Node ≥ 22
-   et un navigateur Chromium sont présents sur la machine. Avec Claude in
-   Chrome, il complète les mesures par émulation que l'extension ne fournit
-   pas.
+   et un navigateur Chromium sont présents sur la machine. Il lance un
+   navigateur sans session : sur une page authentifiée, il ne voit que la
+   page de connexion. Avec Claude in Chrome, ne le lancer qu'en complément
+   sur une page publique (axe-core, écouteurs d'événements, mouvement
+   réduit).
 3. Autre outil de pilotage navigateur du harnais (Cursor, Codex), lui aussi
    à chercher dans les outils différés.
 4. Playwright ou Puppeteer déjà installé dans le projet.
@@ -133,6 +163,54 @@ Fichiers de thème (patterns de détection et corrections) :
 
 Le script runtime et l'inventaire donnent la position dans le DOM ; chercher
 ensuite le `fichier:ligne` dans le source pour la correction.
+
+### Passe runtime — à exécuter avant tout verdict
+
+Dès qu'un navigateur piloté est disponible, exécuter cette séquence en
+entier, sans attendre qu'on la demande. Avec Claude in Chrome, elle tient en
+une dizaine d'appels :
+
+1. Évaluer `scripts/inventaire.js` (inventaire de la Phase 1), bandeau de
+   consentement compris : il fait partie de la page.
+2. Évaluer `scripts/rgaa-page.js`, précédé de `await` : contraste du texte
+   et des composants, bandeau de consentement refusé (clé `consent`),
+   règles `:hover`, espacement du texte, page sans CSS, mouvement, zoom
+   200 %, reflow 320 px, orientation. Si le bandeau n'a pas pu être fermé,
+   le fermer à la main et relancer `await __rgaa.measure()` : un bandeau
+   ouvert fausse zoom, reflow, captures et clavier.
+3. Clavier : `__rgaa.startFocusLog()`, Tab puis Shift+Tab le nombre de fois
+   indiqué, puis `__rgaa.readFocusLog()` : arrêts, focus visible, focus sur
+   un contenu masqué, ordre, pièges, contrôles jamais atteints.
+4. Ensemble de pages : `await __rgaa.compare([...])` sur 2 ou 3 liens du
+   menu principal (une seule page de comparaison ne suffit pas).
+5. Captures : page entière, premier arrêt de focus, 320 px
+   (`__rgaa.frame(320, 256)`), page sans CSS (`__rgaa.noCss({ keep: true })`),
+   puis `__rgaa.reset()`. Les regarder : elles servent aux critères `agent`.
+6. États à explorer, chacun avec capture et mesure ciblée :
+   - menus ouverts : méga-menu, sous-menus, menu mobile à 390 px ;
+   - widgets `aria-expanded`, dialogues, onglets, carrousel (élément
+     suivant, pastilles) ;
+   - contenus révélés au survol (`hoverRules`) : survoler, puis atteindre
+     au clavier ;
+   - formulaire en erreur : soumettre vide ou avec une valeur invalide,
+     quand c'est sans effet de bord (11.10, 11.11, 7.5) ;
+   - messages de statut déclenchables sans effet de bord (7.5).
+7. Arbre d'accessibilité des composants personnalisés (dialogue, menu,
+   carrousel, combobox) : rôle, nom, état (`aria-expanded`, `aria-modal`,
+   `aria-selected`). Il tranche la partie mesurable de 7.1 ; seule la
+   restitution vocale reste `humain requis`.
+
+Commandes, clés de sortie, chargement des scripts et secours :
+[runtime-browser.md](references/runtime-browser.md), section « Passe dans
+l'onglet ».
+
+Une étape **runtime** qui échoue passe ses critères en `NT` `non exécuté`,
+avec le message d'erreur. Avec Claude in Chrome connecté, aucun critère
+n'est `NT` `outil indisponible`.
+
+Un échec de l'inventaire ne vaut pas pour les critères `statique` : les
+trancher par requêtes ciblées dans la page, sur le HTML rendu ou dans le
+source (voir [inventaire-applicabilite.md](references/inventaire-applicabilite.md)).
 
 ### Pour chaque critère, un statut unique et une confiance
 
@@ -217,6 +295,36 @@ session sans accès navigateur.
 
 ---
 
+## Phase 2 bis — Trancher les « à confirmer » et les « non exécuté »
+
+Avant la Phase 3, reprendre chaque critère `NT` dont la raison n'est pas
+`humain requis` ni `hors périmètre composant` :
+
+1. Écrire l'action qui le trancherait (une mesure, une capture, une requête
+   dans le DOM, une autre page à ouvrir, un fichier source à lire).
+2. Faire cette action, puis donner le statut final.
+3. Ne laisser `à confirmer` que si l'action a été faite et que le doute
+   demeure. Écrire alors dans la grille la question précise à trancher.
+
+Cas fréquents :
+
+| Doute | Action |
+|-------|--------|
+| capture recouverte (bandeau, overlay) | fermer le recouvrement, remesurer, recapturer |
+| présence d'un élément sur une autre page (plan du site, recherche) | requête dans le DOM de cette page |
+| image « décorative probable » | taille, position et visibilité (`getBoundingClientRect`) |
+| contenu au survol « à tester au clavier » | Tab jusqu'au déclencheur, observer, capturer |
+| animation ou widget en mouvement | chercher le contrôle pause, observer 6 s, capturer |
+| interactifs imbriqués, doublons d'arrêts Tab | lire le DOM : c'est un défaut mesurable, pas un doute |
+| critère `agent` « humain requis » alors que la preuve est visible | trancher selon [jugement-agent.md](references/jugement-agent.md) |
+| critère `statique` « non exécuté » | requête ciblée ou lecture du HTML rendu ou du source |
+
+Un critère `agent` n'est `humain requis` que si la preuve visible manque :
+la liste des alternatives et une capture suffisent pour 1.3 ; l'absence de
+CAPTCHA rend 1.4 et 1.5 `NA`.
+
+---
+
 ## Phase 3 — Vérifications et format de sortie
 
 ### Règles de comptage
@@ -243,11 +351,30 @@ Avant d'écrire le rapport, vérifier :
   recopiée) ;
 - « Reste à faire » ne contient que des tests hors de portée de l'agent,
   chacun avec un protocole ;
+- aucun critère `runtime` n'est `NT` alors qu'un navigateur piloté était
+  disponible, sauf étape en erreur citée ;
+- aucun critère `statique`, `statique+agent` ou `agent` n'est `NT`
+  `non exécuté` : s'il en reste, revenir à la Phase 2 bis ;
+- chaque `NA` « compte = 0 » vient d'une mesure, et aucun constat ailleurs
+  dans le rapport ne le contredit (un widget vidéo cité en 13.8 interdit
+  4.x `NA`) ;
+- au moins deux pages de comparaison en mode page, sinon 8.6, 11.3, 12.2,
+  12.4 et 12.5 restent `NT` avec la raison ;
+- `skill_version` reprend la version indiquée en tête de ce fichier ;
 - l'en-tête (taux, couverture, comptages) correspond au tableau.
 
 En cas d'écart, corriger le rapport avant de l'écrire.
 
+**Pas de rapport partiel.** Ne pas écrire de rapport « périmètre limité »
+ni de liste de tests « hors de portée » à la place de la grille. Si l'audit
+doit s'arrêter avant la fin (temps, erreur), chaque critère restant est
+`NT` `non exécuté` dans la grille des 106, et « Reste à faire » indique
+l'étape de la passe runtime à relancer.
+
 ### Choix du format
+
+Poser ce choix seulement une fois la grille complète et contrôlée. Si
+l'humain a déjà indiqué un format, ne pas le redemander.
 
 ```
 Audit terminé. Comment veux-tu le résultat ?
@@ -275,7 +402,7 @@ Rapport Markdown (options 1 et 4) :
 
 Artefact (options 2 et 4) :
 - Remplir le gabarit [assets/rapport-artefact.html](assets/rapport-artefact.html)
-  (bloc `DONNÉES` seulement) et le publier comme artefact, selon la section
+  (bloc `DONNÉES` seulement ; ne pas écrire de page à la main) et le publier comme artefact, selon la section
   « Artefact » de `rapport-format.md`. Donner le lien.
 - Sans capacité de publication : écrire le même fichier en
   `audits/rgaa-YYYY-MM-DD.html`.

@@ -19,21 +19,21 @@ Vérifier dans cet ordre, et consigner le moyen retenu dans le rapport
    « chrome » dans les outils différés avant de conclure qu'ils n'existent
    pas (voir le tableau de correspondance). L'extension pilote le Chrome de
    l'utilisateur, avec ses sessions : c'est le seul moyen fiable pour une
-   page derrière une authentification. L'utiliser pour l'inventaire, le
-   clavier, le focus visible, le titre, le contraste, les contenus au survol
-   ou au focus, les messages de statut, l'ensemble de pages et les captures
-   du jugement agent.
+   page derrière une authentification. Y évaluer `inventaire.js` puis
+   `rgaa-page.js` (section « Passe dans l'onglet ») : ils font les mesures
+   du script runtime dans la session de l'utilisateur.
 2. **Script runtime sans dépendance** (section suivante) : si `node --version`
    donne une version ≥ 22 et qu'un Chrome, Chromium, Edge ou Brave est
-   installé. Avec Claude in Chrome, le lancer en complément pour les mesures
-   que l'extension ne fournit pas : zoom 200 % et 320 px émulés exactement,
-   orientation, espacement du texte, sans feuilles de style, mouvement
-   réduit, écouteurs d'événements, axe-core. Sans Claude in Chrome, c'est le
-   moyen le plus complet.
+   installé. Il lance un navigateur sans session : sur une page
+   authentifiée, il ne mesure que la page de connexion. Avec Claude in
+   Chrome, ne le lancer qu'en complément sur une page publique, pour ce que
+   l'onglet ne mesure pas : mouvement réduit, écouteurs d'événements,
+   axe-core. Sans Claude in Chrome, c'est le moyen le plus complet.
 3. **Autre outil navigateur du harnais** : navigateur intégré de Cursor,
    Playwright MCP ou navigateur Codex. Chercher aussi dans les outils
    différés (« browser », « navigate »). Préférer ce moyen au script pour une
-   page derrière une authentification.
+   page derrière une authentification, et y évaluer aussi `rgaa-page.js`
+   s'il sait évaluer du JavaScript.
 4. **Playwright ou Puppeteer** déjà installé dans le projet.
 5. Sinon, les critères `runtime` passent en `NT` avec la raison
    `outil indisponible`. Les critères `statique` restent évaluables sur le
@@ -48,18 +48,33 @@ Les moyens se combinent : l'outil navigateur (Claude in Chrome en priorité)
 sert aux tests interactifs et aux vérifications visuelles (déplier un menu,
 regarder un état d'erreur), le script runtime aux mesures par émulation. Le
 script ne porte pas la session de l'utilisateur : pour une page
-authentifiée, faire ces mesures dans l'outil navigateur (zoom par
-JavaScript, signalé comme approximation) ou les noter `non exécuté`.
+authentifiée, `rgaa-page.js` fait ces mesures dans l'onglet. Ne les noter
+`non exécuté` que si une étape échoue, avec son message d'erreur.
 
 ## Script runtime sans dépendance
 
 ```
 node <skill>/scripts/rgaa-runtime.mjs <url> --out audits/runtime-AAAA-MM-JJ \
-  [--compare <url2>,<url3>] [--chrome <chemin>] [--no-axe] [--max-tabs 150]
+  [--compare <url2>,<url3>] [--chrome <chemin>] [--no-axe] [--max-tabs 150] \
+  [--steps inventory,contrast] [--step-timeout 90]
 ```
 
 - Lance le navigateur en mode headless dans un profil temporaire, puis le
   ferme. N'écrit que dans le dossier `--out`.
+- `runtime.json` est réécrit après chaque étape (clés `done` et `errors`).
+  Chaque étape a un délai maximal (`--step-timeout`, 90 s par défaut) : une
+  étape bloquée passe dans `errors` et la suite continue. Un arrêt
+  (`Ctrl+C`, `kill`) garde les étapes faites et ferme le navigateur. La
+  progression s'affiche sur stderr (`[rgaa] <étape>`) : une étape qui ne
+  rend pas la main se lit directement.
+- `--steps` ne lance que les étapes citées. `--steps inventory` donne
+  l'inventaire d'une page publique en une dizaine de secondes : c'est le
+  secours si `inventaire.js` ne s'évalue pas dans l'onglet.
+- Le bandeau de consentement est refusé après l'inventaire et le contraste
+  (clé `consent`), avant les captures, le clavier et les viewports.
+- Lancer le script en arrière-plan et lire `runtime.json` à la fin. Ne pas
+  attendre en boucle : si une étape dépasse son délai, elle est déjà
+  consignée et le script continue seul.
 - `--compare` : 2 ou 3 autres pages du site (liens du menu principal) pour
   les critères d'ensemble de pages (8.6, 11.3, 12.2, 12.4, 12.5).
 - axe-core est téléchargé depuis un CDN et évalué dans la page ; il n'est
@@ -81,7 +96,8 @@ servent de preuve et alimentent le [jugement agent](jugement-agent.md).
 | `inventory` | voir [inventaire-applicabilite.md](inventaire-applicabilite.md) | inventaire du DOM rendu |
 | `title` | 8.5 | `document.title` |
 | `axe.violations` | voir « axe-core » ci-dessous | indices à confirmer, pas des verdicts |
-| `contrast` | 3.2 | `failures` sous le seuil ; `onBackgroundImage` : texte sur image, ratio non calculable → vérifier sur la capture |
+| `contrast` | 3.2 | `failures` sous le seuil ; `onBackgroundImage` : texte sur image (fond CSS, ou `<img>`/vidéo placée sous le texte), ratio non calculable → vérifier sur la capture |
+| `consent` | — | bandeau de consentement trouvé et refusé (`dismissed`) ; `dismissed: false` → le fermer à la main avant zoom, reflow, captures et clavier |
 | `uiContrast` | 3.3 | champs dont bordure et fond ont un contraste < 3:1 avec leur arrière-plan |
 | `keyboard.stops` | 7.3, 12.8 | liste des arrêts Tab (preuve minimale) |
 | `keyboard.focusOnHidden` | 10.8, 12.8 | focus sur un élément `aria-hidden`, invisible ou hors écran → NC |
@@ -100,6 +116,103 @@ servent de preuve et alimentent le [jugement agent](jugement-agent.md).
 | `motion.reducedMotion` | 13.8 | constat complémentaire : l'animation s'arrête-t-elle avec `prefers-reduced-motion` |
 | `consistency` | 8.6, 11.3, 12.2, 12.4, 12.5 | position (`x`, `y`, `w`) et liens des `nav`/`header` d'une page à l'autre ; présence de la recherche et du plan du site ; étiquettes des champs |
 | `console` | 7.1, 7.3 | erreurs JS pouvant casser le clavier ou les composants |
+
+## Passe dans l'onglet — `rgaa-page.js`
+
+[../scripts/rgaa-page.js](../scripts/rgaa-page.js) reprend les mesures du
+script runtime, avec les **mêmes clés de sortie** (tableau ci-dessus), dans
+l'onglet de l'utilisateur. Il installe `window.__rgaa` et renvoie
+`measure()` en 15 à 25 s.
+
+### Charger un script dans l'onglet
+
+`inventaire.js` (30 Ko) et `rgaa-page.js` (25 Ko) s'évaluent dans l'onglet
+de la même façon :
+
+1. **Fichier entier, en un appel.** Lire le fichier et passer tout son
+   contenu à la capacité « Évaluer du JavaScript », sans le résumer, le
+   réécrire ni en retirer une partie : les fonctions clavier
+   (`startFocusLog`, `readFocusLog`) et `compare` sont dans le même fichier
+   que `measure()`. Cette taille passe en un appel.
+2. **`await` devant `rgaa-page.js`.** Le fichier renvoie une promesse ;
+   sans `await` au premier niveau, l'outil affiche `{}`. Même règle pour
+   tout extrait qui renvoie une promesse : `await (async () => { … })()`.
+   `inventaire.js` est synchrone : pas d'`await`.
+3. **Relire par clé.** Les résultats restent dans la page :
+   `window.__rgaaInventaire` et `window.__rgaa.last`. Si la réponse est
+   tronquée ou masquée, la relire par morceaux
+   (`JSON.stringify(window.__rgaaInventaire.images)`) au lieu de
+   réévaluer.
+4. **Secours : découper.** Si l'appel échoue ou que la copie n'est pas
+   fidèle, lancer `node <skill>/scripts/decouper.mjs <skill>/scripts/inventaire.js`
+   et recopier chaque instruction affichée, dans l'ordre, une par appel.
+   Les morceaux sont des chaînes JSON : rien à échapper.
+5. **Secours pour l'inventaire d'une page publique :**
+   `rgaa-runtime.mjs <url> --steps inventory` (clé `inventory`).
+
+Ne pas servir les scripts depuis un serveur local : depuis une page
+publique, `fetch` ou `<script src>` vers `127.0.0.1` est bloqué par Chrome
+(accès au réseau local, CSP de la page) et l'appel attend sans erreur
+jusqu'au délai de l'outil.
+
+Si aucune de ces voies ne fonctionne, les critères `statique` restent
+évaluables : requêtes ciblées dans la page (une par clé de
+[inventaire-applicabilite.md](inventaire-applicabilite.md)), HTML rendu et
+source. Ils ne restent pas `NT` `non exécuté`.
+
+### Étapes
+
+| Étape | Appel | Clés | Critères |
+|-------|-------|------|----------|
+| Mesures passives | `await ` + contenu du fichier (ensuite `await __rgaa.measure()`) | `title`, `contrast`, `uiContrast`, `consent`, `hoverRules`, `textSpacing`, `noCss`, `motion`, `zoom200`, `reflow320`, `orientation` | 8.5, 3.2, 3.3, 10.13, 10.14, 12.11, 10.12, 10.2, 13.8, 4.10, 10.4, 10.11, 13.9 |
+| Clavier | `__rgaa.startFocusLog()` → Tab × `pressTab` → Shift+Tab × `pressTab` → `__rgaa.readFocusLog()` | `keyboard` | 7.3, 10.7, 10.8, 12.8, 12.9 |
+| Ensemble de pages | `await __rgaa.compare(['/autre', '/page'])` | `consistency` | 8.6, 11.3, 12.2, 12.4, 12.5 |
+| Captures de preuve | `await __rgaa.frame(320, 256)`, `__rgaa.noCss({ keep: true })`, puis `__rgaa.reset()` | — | 10.3, 10.11, jugement agent |
+| Indices axe (optionnel) | `await __rgaa.axe()` | `axe` | voir « axe-core » |
+
+Clés propres à l'onglet, en plus du tableau du script runtime :
+
+| Clé | Critères | Lecture |
+|-----|----------|---------|
+| `uiContrast.iconControlsBelow3` | 3.3 | bouton ou lien sans texte visible dont l'icône a un contraste < 3:1 |
+| `keyboard.notReached` | 7.3 | élément tabulable visible jamais atteint par Tab → NC après vérification |
+| `keyboard.clickableNonNativeNotReached` | 7.3 | élément cliquable (curseur pointeur, `onclick`) jamais atteint → NC s'il porte une action |
+| `keyboard.reverseMismatches` | 12.8 | pas de Shift+Tab qui ne refait pas l'aller à l'envers |
+| `motion.videos` | 4.10, 13.8 | médias en lecture automatique, son coupé ou non |
+
+Fonctionnement et limites :
+
+- **Bandeau de consentement** : `measure()` le mesure avec la page
+  (contraste), puis clique « Refuser » s'il reconnaît le bouton (clé
+  `consent`). Le choix reste enregistré dans le navigateur de
+  l'utilisateur pour ce site : le signaler dans le rapport.
+  `measure({ consent: false })` désactive le clic. Si `dismissed` est faux,
+  fermer le bandeau à la main et relancer `await __rgaa.measure()` : un
+  bandeau ouvert fausse zoom, reflow, captures et parcours clavier.
+- **Zoom 200 %, 320 px, orientation** : la page est rechargée dans un cadre
+  de même origine, à la taille exacte (640 × 400, 320 × 256, 390 × 844,
+  844 × 390). Session et cookies sont conservés ; les media queries suivent
+  la largeur du cadre : c'est la même recomposition que le zoom navigateur.
+  `viewportWidth` peut être inférieur à la largeur demandée (barre de
+  défilement) : lire `horizontalScroll` et `offenders`. Si le cadre est
+  refusé (`X-Frame-Options: DENY`, CSP `frame-ancestors`), la clé contient
+  `error` : redimensionner la fenêtre, puis `__rgaa.overflow()` ; la
+  fenêtre ne descend pas toujours à 320 px, noter alors 10.11 `non exécuté`.
+- **Clavier** : les appuis Tab sont de vraies touches (capacité « Appuyer
+  sur une touche ») ; le script ne fait qu'écouter `focusin`. Faire au moins
+  `pressTab` appuis dans chaque sens, en plusieurs appels si l'outil limite
+  la répétition.
+- **Non mesuré dans l'onglet** : mouvement réduit (lire
+  `@media (prefers-reduced-motion)` dans le source) et écouteurs
+  d'événements (lire les gestionnaires `keydown`, `touchmove`,
+  `devicemotion` dans le source) ; ces critères restent tranchables sur le
+  source.
+- **Sortie masquée** : certains outils masquent une réponse qui ressemble à
+  un cookie ou à une URL avec paramètres. Le script ne renvoie ni date ni
+  chaîne de requête ; si une réponse reste masquée, la redemander par
+  morceaux (`JSON.stringify({ contrast: r.contrast })`).
+- `axe()` injecte axe-core depuis un CDN dans la page : il échoue seul si la
+  CSP l'interdit, et ses résultats restent des indices.
 
 ## axe-core — indices, pas verdicts
 
@@ -154,11 +267,10 @@ conformité ; elle ne suffit jamais à conclure `C`.
 5. En mode page, choisir 2 ou 3 pages de comparaison parmi les liens du menu
    principal pour les critères d'ensemble de pages.
 
-Les sections suivantes décrivent chaque test pour un outil navigateur du
-harnais. Avec Claude in Chrome, exécuter dans l'extension les tests listés
-au point 1 ci-dessus ; les autres tests, le script runtime les exécute
-déjà. Sans Claude in Chrome, ne refaire un test à la main que pour
-confirmer un résultat ou si le script n'est pas utilisable.
+Les sections suivantes décrivent chaque test et ses règles de décision.
+`rgaa-page.js` et le script runtime les exécutent déjà : ne refaire un test
+à la main que pour confirmer un résultat, pour une interaction ciblée
+(survol, widget, message de statut) ou si aucun des deux n'est utilisable.
 
 ## Capacités requises
 
@@ -527,19 +639,20 @@ la colonne suivante.
 |----------|------------------|---------------------------|----------------|------------------------|----------------------------------|
 | Naviguer | `mcp__claude-in-chrome__navigate` (après `tabs_create_mcp`) | intégré | `browser_navigate` | `browser_navigate` | `page.goto` |
 | Lire l'arbre / références | `mcp__claude-in-chrome__read_page` ; texte : `get_page_text` | `inventory` | `browser_snapshot` | `browser_snapshot` | `page.accessibility.snapshot()` |
-| Appuyer sur une touche | `mcp__claude-in-chrome__computer` (action clavier) | intégré (Tab, Shift+Tab) | `browser_press_key` | `browser_press_key` | `page.keyboard.press` |
-| Évaluer du JavaScript | `mcp__claude-in-chrome__javascript_tool` | intégré | outil d'évaluation JavaScript si exposé, sinon non disponible | `browser_evaluate` | `page.evaluate` |
+| Appuyer sur une touche | `mcp__claude-in-chrome__computer` (action `key`, `repeat` jusqu'à 100) | intégré (Tab, Shift+Tab) | `browser_press_key` | `browser_press_key` | `page.keyboard.press` |
+| Évaluer du JavaScript | `mcp__claude-in-chrome__javascript_tool` (`await` au premier niveau obligatoire pour une promesse, sinon `{}` ; pas de chargement depuis `127.0.0.1`) | intégré | outil d'évaluation JavaScript si exposé, sinon non disponible | `browser_evaluate` | `page.evaluate` |
 | Capture d'écran | `mcp__claude-in-chrome__computer` (capture) | PNG dans `--out` | `browser_take_screenshot` | `browser_take_screenshot` | `page.screenshot` |
-| Zoom / viewport | `mcp__claude-in-chrome__resize_window` (fenêtre) ; zoom par JavaScript (approximation) | émulation exacte (640 px DPR 2, 320 px, paysage) | JavaScript (approximation) | `browser_resize` + JavaScript | `page.setViewportSize` + `deviceScaleFactor` |
+| Zoom / viewport | `rgaa-page.js` (cadre de taille exacte) ; sinon `mcp__claude-in-chrome__resize_window` | émulation exacte (640 px DPR 2, 320 px, paysage) | JavaScript (approximation) | `browser_resize` + JavaScript | `page.setViewportSize` + `deviceScaleFactor` |
 | Console | `mcp__claude-in-chrome__read_console_messages` (filtre `pattern`) | `console` | outil console si exposé, sinon non disponible | outil console si exposé, sinon non disponible | `page.on('console')` |
 | Mouvement réduit | non disponible ; script runtime, sinon noter « non vérifié » | `motion.reducedMotion` | non disponible | non disponible | `page.emulateMedia({ reducedMotion: 'reduce' })` |
 | Écouteurs d'événements | non disponible ; script runtime, sinon lire le source | `eventListeners` | non disponible | non disponible | session CDP `DOMDebugger.getEventListeners` |
+| Enchaîner plusieurs actions | `mcp__claude-in-chrome__browser_batch` (navigation, évaluations, appuis Tab en un aller-retour) | — | — | — | — |
 | Outils chargés à la demande | rechercher « chrome » dans les outils différés et charger tous les outils en une seule recherche (voir notes) | — | — | rechercher « browser » | — |
 
 Notes :
 
 - Claude in Chrome : charger les outils en une seule recherche d'outils
-  différés : `select:mcp__claude-in-chrome__tabs_context_mcp,mcp__claude-in-chrome__tabs_create_mcp,mcp__claude-in-chrome__navigate,mcp__claude-in-chrome__read_page,mcp__claude-in-chrome__get_page_text,mcp__claude-in-chrome__computer,mcp__claude-in-chrome__javascript_tool,mcp__claude-in-chrome__resize_window,mcp__claude-in-chrome__read_console_messages,mcp__claude-in-chrome__tabs_close_mcp`.
+  différés : `select:mcp__claude-in-chrome__tabs_context_mcp,mcp__claude-in-chrome__tabs_create_mcp,mcp__claude-in-chrome__navigate,mcp__claude-in-chrome__read_page,mcp__claude-in-chrome__get_page_text,mcp__claude-in-chrome__computer,mcp__claude-in-chrome__javascript_tool,mcp__claude-in-chrome__resize_window,mcp__claude-in-chrome__read_console_messages,mcp__claude-in-chrome__browser_batch,mcp__claude-in-chrome__tabs_close_mcp`.
   Si seul un outil `enable__mcp__claude-in-chrome` est listé, l'appeler pour
   activer l'extension. Lire le skill `anthropic-skills:chrome-browser` avant
   le premier appel s'il est disponible : il fait foi sur les noms exacts.

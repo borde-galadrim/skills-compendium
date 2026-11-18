@@ -45,6 +45,9 @@
     }
     return parts.join(' > ');
   };
+  // Chaînes de requête retirées : certains outils navigateur masquent une
+  // réponse qui contient une URL avec paramètres (ou un cookie).
+  const cleanUrl = (u) => (u || '').replace(/\?[^#]*/, '');
   const byIds = (ids) => (ids || '').split(/\s+/).filter(Boolean).map((id) => doc.getElementById(id));
 
   // Nom accessible simplifié (suffisant pour repérer les manques)
@@ -172,7 +175,7 @@
     search: searchForms.length,
     navs: list(navs),
     skipLinks,
-    sitemapLinks: list(sitemapLinks.map((a) => ({ text: accName(a), href: a.getAttribute('href') }))),
+    sitemapLinks: list(sitemapLinks.map((a) => ({ text: accName(a), href: cleanUrl(a.getAttribute('href')) }))),
     breadcrumb: count('[aria-label*="fil" i], [aria-label*="breadcrumb" i], nav ol'),
   };
 
@@ -239,7 +242,7 @@
   // ---------- cadres (2.x) ----------
   const frames = [...doc.querySelectorAll('iframe, frame')].map((f) => ({
     el: path(f),
-    src: (f.getAttribute('src') || '').slice(0, 100),
+    src: cleanUrl(f.getAttribute('src')).slice(0, 100),
     title: f.getAttribute('title'),
     rendered: isRendered(f),
     ariaHidden: ariaHidden(f),
@@ -254,7 +257,7 @@
     }))),
     audio: list([...doc.querySelectorAll('audio')].map((a) => ({ el: path(a), autoplay: a.autoplay, muted: a.muted, controls: a.controls }))),
     embeddedPlayers: list(frames.filter((f) => mediaHosts.test(f.src))),
-    objectEmbed: list([...doc.querySelectorAll('object, embed')].map((o) => ({ el: path(o), type: o.getAttribute('type'), data: o.getAttribute('data') || o.getAttribute('src') }))),
+    objectEmbed: list([...doc.querySelectorAll('object, embed')].map((o) => ({ el: path(o), type: o.getAttribute('type'), data: cleanUrl(o.getAttribute('data') || o.getAttribute('src')) }))),
     animatedImages: list(imgs.filter((i) => /\.gif$/i.test(i.src))),
   };
 
@@ -277,7 +280,7 @@
   const OFFICE = /\.(pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|csv|epub|zip)(\?|#|$)/i;
   const linkInfo = links.map((a) => ({
     el: path(a),
-    href: (a.getAttribute('href') || '').slice(0, 120),
+    href: cleanUrl(a.getAttribute('href')).slice(0, 120),
     name: accName(a),
     visible: visibleText(a),
     target: a.getAttribute('target'),
@@ -462,8 +465,8 @@
     timeoutWords: /(session|expir|d[eé]lai|temps restant|minutes? restantes?|timeout)/i.test(bodyText),
   };
 
-  return {
-    url: location.href,
+  const out = {
+    url: location.origin + location.pathname,
     viewport: { w: innerWidth, h: innerHeight },
     document: document_,
     validity,
@@ -481,4 +484,8 @@
     scripts,
     consultation,
   };
+  // Copie dans la page : si la réponse est tronquée ou masquée, relire par clé
+  // (`JSON.stringify(window.__rgaaInventaire.links)`) sans réévaluer.
+  try { window.__rgaaInventaire = out; } catch {}
+  return out;
 })();

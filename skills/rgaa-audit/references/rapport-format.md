@@ -47,7 +47,7 @@ confiance.
 ```yaml
 ---
 rgaa_version: "4.1.2"
-skill_version: "<version de la skill>"
+skill_version: "<version en tête de SKILL.md, ex. 2026-11-17>"
 date: "AAAA-MM-JJ"
 scope:
   url: "<url auditée ou vide>"
