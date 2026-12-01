@@ -12,14 +12,6 @@ description: |
   (slash `/rgaa-audit` dans Claude Code et Cursor ; citer la skill par son nom dans Codex).
   Fonctionne en mode page (route ou gabarit) ou composant (composant réutilisable).
   Suit le RGAA 4.1.2 : https://accessibilite.numerique.gouv.fr/methode/criteres-et-tests/
-# `paths:` est reconnu par Claude Code uniquement ; les autres harnais l'ignorent.
-paths:
-  - "app/views/**/*.erb"
-  - "app/components/**/*.erb"
-  - "app/components/**/*.rb"
-  - "app/**/page.tsx"
-  - "src/**/*.tsx"
-  - "src/**/*.jsx"
 ---
 
 # Audit RGAA 4.1.2 (rgaa-audit)

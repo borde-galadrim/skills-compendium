@@ -12,21 +12,14 @@ description: |
   Invoquer aussi pour installer les règles RGAA permanentes dans un projet
   (CLAUDE.md / AGENTS.md) : « setup », « installer dans le projet ».
 paths:
-  - "src/**/*.js"
-  - "src/**/*.jsx"
-  - "src/**/*.ts"
-  - "src/**/*.tsx"
-  - "src/**/*.html"
-  - "app/**/*.js"
-  - "app/**/*.jsx"
-  - "app/**/*.ts"
-  - "app/**/*.tsx"
-  - "app/**/*.html"
-  - "components/**/*.js"
-  - "components/**/*.jsx"
-  - "components/**/*.ts"
-  - "components/**/*.tsx"
+  - "**/*.js"
+  - "**/*.jsx"
+  - "**/*.ts"
+  - "**/*.tsx"
   - "**/*.html"
+  - "**/*.erb"
+  - "**/*.vue"
+  - "**/*.svelte"
 ---
 
 # Accessibilité Numérique — Guide RGAA / WCAG / ARIA

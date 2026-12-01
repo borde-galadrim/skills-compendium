@@ -84,7 +84,7 @@ Non vérifié : les chemins Claude Code (`~/.claude/skills/`, `.claude/skills/`)
 
 Sous Claude Code, `rgaa-audit` pilote en priorité le Chrome de l'utilisateur via Claude in Chrome (sessions authentifiées comprises) et complète par le script runtime les mesures que l'extension ne fournit pas (émulation exacte du zoom, mouvement réduit, écouteurs d'événements, axe-core). Ailleurs, la skill utilise le script runtime puis l'outil navigateur du harnais. Aucun outil n'est obligatoire : `references/runtime-browser.md` contient le tableau de correspondance entre capacités et outils. Sans outil navigateur, `rgaa-audit` demande à l'humain de réaliser les trois tests runtime (clavier, zoom 200 %, focus visible) et marque `non exécuté` ce qui n'a pas été vérifié.
 
-`paths:` dans le frontmatter de `rgaa-audit` est une option propre à Claude Code ; les autres harnais l'ignorent.
+`rgaa-audit` n'a pas de `paths:` : elle reste disponible dans tous les projets, quelle que soit leur arborescence (monorepo, `frontend/`…). `paths:` dans le frontmatter de `rgaa-dev` est une option propre à Claude Code ; les autres harnais l'ignorent. Ses motifs commencent par `**/` pour couvrir les projets imbriqués.
 
 Contributeurs : voir [AGENTS.md](AGENTS.md) (`CLAUDE.md` importe ce fichier).
 
